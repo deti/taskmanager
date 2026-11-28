@@ -1,0 +1,21 @@
+version: 1
+on_fresh_clone:
+  - "uv sync --frozen"  # uv.lock:1; trial: pass 0.4s
+fast_checks:
+  - "make lint"  # CLAUDE.md:70; trial: pass 0.0s
+final_checks:
+  - "make test-cov"  # Makefile:36; not run by setup: final check (role)
+high_risk_paths:
+  - "src/taskmanager/main.py"  # .fleet/crews/api.yaml:18
+  - "src/taskmanager/routers/**/*.py"  # .fleet/crews/api.yaml:18
+  - "src/taskmanager/schemas/**/*.py"  # .fleet/crews/api.yaml:18
+  - "tests/test_main.py"  # .fleet/crews/api.yaml:18
+  - "src/taskmanager/settings.py"  # .fleet/crews/config.yaml:17
+  - "env.template"  # .fleet/crews/config.yaml:17
+  - "tests/test_settings.py"  # .fleet/crews/config.yaml:17
+  - "src/taskmanager/database.py"  # .fleet/crews/persistence.yaml:17
+  - "src/taskmanager/migrations/**"  # .fleet/crews/persistence.yaml:17
+  - "tests/test_database.py"  # .fleet/crews/persistence.yaml:17
+  - "src/taskmanager/services/**/*.py"  # .fleet/crews/task-service.yaml:16
+  - "tests/unit/test_task_service.py"  # .fleet/crews/task-service.yaml:16
+required_env_vars: []

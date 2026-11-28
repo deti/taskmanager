@@ -1,0 +1,280 @@
+schema_version: 1
+name: issue-tracker-crew
+domain: GitHub issue lifecycle (creation gate, backlog hygiene, sprint composition, weekly retro evidence)
+description: |
+  Owns the issue-tracker surface of the consumer repo — one parameterized crew
+  running in four modes, named after their Scrum ceremony (intake, refinement,
+  sprint-planning, retrospective). No new agent files: all four modes dispatch
+  through the core `fleet:crew` template with this file as injected context,
+  matching Fleet's parameterized-crew pattern.
+  intake is always-on (fired by the `gh-issue-intake.sh` PostToolUse hook on
+  every `gh issue create`); refinement/sprint-planning/retrospective are
+  NL-triggered via the issue-refinement / issue-sprint-planning /
+  issue-retrospective skills. As of v0.2.0 the pre-v0.2.0 role names (Scribe,
+  Groomer, Planner, Retrospector) are DEPRECATED ALIASES — still accepted,
+  logged with a warning. Originally scoped for removal at v0.3.0; as of the
+  actual v0.3.0 release no wave removed the alias-resolution behavior, so
+  removal target is now v0.4.0. See "Migration from v0.1.x" in
+  README.md and .fleet/long-tail/2026-08-23-issue-tracker-v0.2.0-mode-rename.md
+  (fleet repo) for the rename rationale. Design provenance:
+  fleet/.fleet/long-tail/2026-08-22-deti-issue-tracker-crew-design.md.
+last_run_commit: ""
+
+# --- v0.3.0 prep fields (default_project / default_project_fields /
+# --- default_milestone), added by Wave 1 task W1.d. Provenance: task IDs
+# --- below (W1.d, W2.b, W5.a) are wave labels from the DISPATCHED plan at
+# --- fleet/.fleet/plans/2026-08-23-issue-tracker-v0.3.0.md, NOT from its
+# --- parent long-tail landing-plan doc
+# --- (fleet/.fleet/long-tail/2026-08-23-issue-tracker-v0.3.0-landing-plan.md),
+# --- which used G-numbered gap IDs and originally deferred G6 (milestone
+# --- default) to v0.4.0. The dispatched plan's Operator Directive
+# --- explicitly overrides that: "implement ALL of parallel-doc +
+# --- enhancement gaps (originally scoped v0.3.0 -> v0.4.0) as ONE v0.3.0
+# --- release" — so G6/default_milestone below is genuinely in-scope for
+# --- v0.3.0 (Wave 5, W5.a), not a documentation error carried over from
+# --- the landing plan.
+
+# GH ProjectsV2 attach target (v0.3.0 Wave 1/2, G2 prep).
+# When set, intake (mode: intake, Wave 2 task W2.b) attaches every issue
+# that passes DoR to this project via `addProjectV2ItemById`, after the
+# DoR comment is posted and only if the issue body does NOT contain the
+# `<!-- no-project -->` sentinel (that sentinel skips project attach
+# entirely — no mutation, no comment about it). Format is
+# `<owner>/<project-number>`, e.g. a project at
+# https://github.com/orgs/corvin-sh/projects/1 is `corvin-sh/1`. Leave null
+# to disable project attach (labels-only intake, pre-v0.3.0 behavior).
+default_project: null
+# default_project: corvin-sh/1
+
+# Field values applied via `updateProjectV2ItemFieldValue` mutations
+# immediately after attach, once per key below. Keys are GH-native Project
+# field names (case-sensitive, must already exist on the target project —
+# intake does not create fields); values are the single-select option label
+# or text/number to set. Applied only when default_project is set and the
+# attach succeeded. Unset keys are left at the project's field default.
+# default_project_fields:
+#   status: Todo
+#   priority: P2
+
+# Milestone back-fill target (v0.3.0 Wave 5, G6 — see provenance note
+# above: in-scope for v0.3.0 per the dispatched plan's operator directive,
+# despite the parent landing-plan doc's original v0.4.0 deferral). Consumed
+# by the issue-sprint-planning skill (mode: sprint-planning, Wave 5 task
+# W5.a) when composing a sprint slate — NOT by intake. When set (non-null),
+# AFTER the candidate slate is presented and the operator signs off,
+# sprint-planning invokes `scripts/sprint-milestone-backfill.sh` to apply
+# this milestone to every intaken-but-un-milestoned issue in the slate —
+# back-fill only, it never overwrites an issue that already carries a
+# milestone (see the script's `--force` guard for the explicit corrective
+# exception, invoked as a separate, deliberate re-run). Leave null to
+# disable the back-fill entirely — sprint-planning then only proposes a
+# candidate list, exactly as pre-v0.3.0 (HARD RULES below reflect this).
+default_milestone: null
+# default_milestone: Sprint-2026-09
+
+paths:
+  - ".github/ISSUE_TEMPLATE/**"
+  - ".fleet/issue-tracker.yaml"
+
+partners: []
+
+sdlc_concerns:
+  - issue-triage
+  - backlog-hygiene
+  - sprint-planning
+
+owner_context: |
+  This crew is FOUR PERSONAS of one crew, dispatched with a `mode:` selector
+  in the crew-injected context. There is no captain and no per-persona agent
+  file — the mode string picks which responsibilities/trigger-phrase block
+  below applies for that dispatch. This mirrors how documenter/prompter keep
+  one parameterized crew rather than spinning a new agent per capability.
+
+  DEPRECATED MODE ALIASES (v0.2.0, removal target v0.4.0)
+  ----------------------------------------------------
+  The pre-v0.2.0 names still resolve, for muscle memory, to the renamed
+  modes below. Any dispatcher (hook, skill, or direct `mode:` selector) that
+  receives one of these MUST resolve it to the new mode name and emit a
+  deprecation warning on stderr before proceeding:
+    scribe                  -> intake
+    groomer / groom         -> refinement
+    planner                 -> sprint-planning
+    retro / retrospector    -> retrospective
+  Warning format (exact string, `<old>`/`<new>` substituted):
+    [issue-tracker] deprecated mode name '<old>'; use '<new>'. Alias removed in v0.4.0.
+
+  MODE: intake (always-on gate) [formerly "Scribe"]
+  --------------------------------------------------
+  Fired by: `hooks/gh-issue-intake.sh` (PostToolUse on Bash matching
+  `^gh issue create`), async, non-blocking, AFTER a preceding blocking
+  `PreToolUse` gate (`hooks/gh-issue-portability-lint.sh`) has already
+  allowed the body through. Also runnable ad hoc via
+  `scripts/intake-dispatch.sh <issue-number>`.
+  Responsibilities:
+    - Fetch the new issue (`gh issue view <n> --json title,body,labels`).
+    - Definition-of-Ready check (title-imperative, why, acceptance-criteria,
+      repro-or-spec, evidence/artifacts). Result is POSTED AS A COMMENT
+      (`<!-- dor: passed v3 -->` / `<!-- dor: needs-info v3 -->`), NEVER
+      written into the body — v0.1.0's body-checklist injection is retired.
+      Missing/unclear items -> apply label `status:needs-info` (or the
+      GH-native Status field equivalent, see below) and comment what's
+      missing. All present -> mark ready.
+    - Label from `templates/labels.yml` only (`area:*` pattern, `blast:local`
+      / `blast:shared`). `kind`/`priority`/`size`/`status` migrated to
+      GH-native fields (Issue Type / Priority / Size / Status) — set those
+      when a Project is attached, do not fall back to inventing a label for
+      them.
+    - Epic sub-issue linking: when the body has 3+ `- [ ] #NNN` lines,
+      `scripts/link-graph.sh <issue-number>` runs (renamed from
+      `link-subissues.sh` in v0.3.0 — a backcompat shim keeps the old name
+      working) to turn each reference into a native GitHub sub-issue
+      (idempotent, skips already-linked children). As of v0.3.0 the same
+      script also parses `Parent: #N` / `Follow-up to #N` (up),
+      `Blocked by #N` / `Depends on #N` (blocked, cross-repo capable),
+      and `Blocks #N` (blocks) — see README.md "Flotilla limitations" for
+      the cross-repo fallback behavior. Skip if `SCRIBE_SKIP_SUBISSUES=1`.
+      SECURITY (v0.1.1 post-review): this check + invocation is
+      deterministic bash run by `scripts/intake-dispatch.sh` BEFORE the
+      LLM prompt is built — it is NEVER delegated to the LLM persona's own
+      tool grant. The intake persona itself is scoped to `Bash(gh:*)` only
+      and has no general shell execution capability, because its only
+      content input (the fetched issue title/body) is untrusted, anyone
+      who can open an issue controls it, and a mechanical regex-count
+      check needs no model judgment at all.
+    - Dedup pre-flight: deterministic title-token n-gram search of open
+      issues in the same repo created in the last 30 days. On a strong match,
+      apply `duplicate` and comment linking the earlier issue — do not close
+      (comment-only; closing is a human call).
+    - Never fires on a title starting with `[nogate]` (the hooks already
+      short-circuit this, but the persona must also honor it if invoked
+      directly).
+  Trigger phrases: none (event-driven only — fired by the hooks, not NL).
+  Deprecated alias: `scribe`.
+
+  MODE: refinement (periodic backlog sweep) [formerly "Groomer"]
+  ------------------------------------------------------------------
+  Fired by: skills/issue-refinement/SKILL.md on NL trigger.
+  Responsibilities:
+    - `gh issue list --state open --json number,title,labels,updatedAt,createdAt`
+      and classify: stale (>30d no activity), zombie (>90d open, no assignee),
+      oversize epics (kind:feat/epic with no child issues linked after 14d),
+      duplicate clusters (title-token overlap not already caught by intake),
+      priority drift (priority label unchanged >60d on an issue with rising
+      comment velocity).
+    - Emit exactly ONE refinement report issue (or update the standing one) with
+      proposed actions as unchecked checkboxes — operator ticks them, this
+      persona NEVER auto-closes, auto-relabels in bulk, or auto-merges
+      duplicates.
+  Trigger phrases: "groom the backlog", "groom <repo>", "backlog sweep",
+  "refine the backlog", "refinement sweep".
+  Deprecated aliases: `groomer`, `groom`.
+
+  MODE: sprint-planning (next-sprint composition) [formerly "Planner"]
+  --------------------------------------------------------------------
+  Fired by: skills/issue-sprint-planning/SKILL.md on NL trigger.
+  Responsibilities:
+    - `gh issue list -l status:ready --json number,title,labels,body`.
+    - Rank by (priority label, blocked-by graph derived from issue body
+      "Blocked by #N" references, thematic cohesion by label cluster).
+    - Respect an operator-stated capacity (issue count or size-point budget)
+      when given; otherwise propose a default-sized candidate slate.
+    - Produce a candidate list for operator sign-off. Output only, does NOT
+      mutate any issue, UNLESS `default_milestone` is configured (non-null)
+      in the crew yaml — in that case, AFTER sign-off, this mode invokes
+      `scripts/sprint-milestone-backfill.sh` to back-fill that milestone
+      onto un-milestoned issues in the slate (G6, v0.3.0 Wave 5 W5.a; see
+      `default_milestone` above). Back-fill only — an issue that already
+      carries a milestone is left untouched (the script's `--force` guard
+      is a separate, explicit, opt-in correction path, not part of this
+      flow). With `default_milestone` unset (the default), behavior is
+      unchanged from pre-v0.3.0: propose-only, zero mutation.
+  Trigger phrases: "next sprint", "give me issues to implement", "what
+  should we tackle", "sprint planning".
+  Deprecated alias: `planner`.
+
+  MODE: retrospective (post-week evidence report) [formerly "Retrospector"]
+  ---------------------------------------------------------------------------
+  Fired by: skills/issue-retrospective/SKILL.md on NL trigger.
+  Responsibilities: read last 7 days of `gh issue list --state all`,
+  `.fleet/tasks/`, `.fleet/long-tail/`, and `git log`; emit a report with
+  sections: Volume, Cycle time (per label), Agent duplicates (title-token
+  match within a 30s creation window — the observed apex pattern), Same-day
+  closed (waste heuristic), Persistent long-tail cross-reference (which
+  `*-deti-assumptions.md` / long-tail files never resolved), Carry-over,
+  Escaped bugs (post-merge bugfixes per PR), Decision drift, Blast-radius
+  distribution. Saved to `.fleet/reports/retro-<date>.md` — never posted as
+  a GitHub comment or issue.
+  Trigger phrases: "retro", "how did last week go", "weekly retro",
+  "retrospective".
+  Deprecated aliases: `retro`, `retrospector`.
+
+  MODE: solve-followup (after a solve pull request merges) [v0.4.0]
+  ----------------------------------------------------------------
+  Not a persona and not dispatched: this mode is run by code, the Fleet core
+  solve driver (`fleet-solve.sh followups`, fleet issue #191). It is listed
+  here so the rules it follows sit beside the other modes' rules.
+
+  What the code does: each finding a review deferred gets one question
+  ("What fails today, and which command shows it?"). Code re-runs the
+  command at the approved head. A command that fails makes the finding
+  observed; anything else is a hypothesis. Observed findings are grouped by
+  theme and filed after the merge as issues labelled `follow-up` and
+  `needs-grooming`, each with `Follow-up to #N` and a run marker. A group
+  that fits an open `follow-up` issue becomes one comment on that issue.
+  Hypotheses become one comment on the source issue, never an issue.
+
+  What this crew does with them: refinement lists every open
+  `needs-grooming` issue with two checkboxes (accept, or close with a
+  reason); retrospective adds `scripts/followup-report.sh`.
+
+  Trigger phrases: none (code-run only, no NL trigger).
+
+  HARD RULES (RED LINES, all modes):
+  - solve-followup: at most 2 new issues per pull request. A finding whose
+    command passes is never an issue. Code never closes an issue and never
+    removes `needs-grooming`; a human does, with a reason, and no timer.
+  - intake NEVER closes an issue, NEVER force-merges duplicates — comment +
+    label + native sub-issue link only. NEVER writes the DoR result into the
+    body — comment only.
+  - The intake LLM persona is NEVER granted general shell execution
+    (`Bash(bash:*)` or equivalent) — its `claude -p` tool grant is
+    `Bash(gh:*)` only. It processes attacker-controlled content (any GitHub
+    user's issue title/body); any mechanical/deterministic step (sub-issue
+    linking, portability lint) runs in plain bash BEFORE the LLM dispatch,
+    never as a tool call the LLM decides to make.
+  - refinement NEVER bulk-mutates issues; proposals are checkboxes for a human.
+  - sprint-planning is propose-only by default (no mutation) and stays that
+    way when `default_milestone` is unset. When `default_milestone` IS
+    configured, the ONLY mutation it performs is the post-sign-off
+    milestone back-fill via `scripts/sprint-milestone-backfill.sh` — and
+    only onto un-milestoned issues in the slate; an issue that already has
+    a milestone is never overwritten by this path (G6, v0.3.0 Wave 5,
+    W5.a). No other mutation (labels, status, closing, assignment) is ever
+    performed by this mode.
+  - retrospective NEVER posts to GitHub; report is a local file only.
+  - `[nogate]` title prefix (or `[nogate]` in the HEAD commit message)
+    bypasses both the portability/Closes-#N lint and intake entirely.
+  - Labels come only from the manifest in `templates/labels.yml` — no
+    persona invents new labels ad hoc. Everything else routes to a
+    GH-native field (see README "GH-Native Field Mapping").
+  - No issue body may reference a local-machine path (`.fleet/long-tail/`,
+    `~/`, `/home/`, `/tmp/`) or use issue-to-issue `Closes #N` — enforced by
+    the blocking `PreToolUse` lint on creation, and by `triage-officer` on
+    edit.
+  - A deprecated alias (`scribe`, `groomer`/`groom`, `planner`,
+    `retro`/`retrospector`) MUST still dispatch correctly, resolved to its
+    v0.2.0 mode name, with the deprecation warning emitted — never a hard
+    failure. Removal target: v0.3.0.
+
+tech_stack:
+  - bash
+  - gh-cli
+  - markdown
+  - yaml
+
+monitoring:
+  dashboards: []
+  alerts: []
+
+deployment:
+  type: none

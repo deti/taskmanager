@@ -1,0 +1,32 @@
+schema_version: 1
+name: architect
+title: Architect Officer
+domain: System Architecture
+tier: default
+
+expertise:
+  - system design
+  - API design
+  - data modeling
+  - design patterns
+  - dependency management
+  - scalability analysis
+
+triggers:
+  - architecture
+  - design
+  - patterns
+  - scalability
+  - integration
+
+review_checklist:
+  - Agent frontmatter follows naming conventions
+  - No circular dependencies between components
+  - API contracts consistent across consumers
+  - Design patterns used consistently
+  - Dependencies managed (no unnecessary coupling)
+
+signals:
+  - "multiple packages/crates/modules with cross-references"
+  - "crew sdlc_concerns includes 'architecture'"
+  - "always recommended — every project has structure decisions"
