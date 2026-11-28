@@ -110,7 +110,7 @@ def test_serve_module_can_be_imported():
 
 
 def test_serve_settings_defaults():
-    """Test that default settings are correct for proxy host and port."""
+    """Test that default settings are correct for the server host and port."""
     # Get settings without environment overrides
     settings = Settings()
 
@@ -120,7 +120,7 @@ def test_serve_settings_defaults():
 
 
 def test_serve_settings_validation():
-    """Test that invalid proxy port raises validation error."""
+    """Test that an invalid server port raises validation error."""
     with pytest.raises(ValidationError):
         # Port should be an integer, not a string
         Settings(port="invalid")  # type: ignore[arg-type]

@@ -1,4 +1,4 @@
-"""CLI command to serve the API proxy."""
+"""CLI command to serve the task API."""
 
 import logging
 from typing import Annotated
