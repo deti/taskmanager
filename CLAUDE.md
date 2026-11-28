@@ -38,7 +38,7 @@ The app follows a layered architecture under `src/taskmanager/`:
 - **`services/`** — Business logic layer (empty, ready for use)
 
 **Entry points** (defined in `pyproject.toml` `[project.scripts]`):
-- `taskmanager` → `taskmanager.cli:app`
+- `taskmanager` → `taskmanager.cli:main`
 - `serve` → `taskmanager.cli.serve:serve`
 - `show-settings` → `taskmanager.cli.show_settings:show_settings`
 
